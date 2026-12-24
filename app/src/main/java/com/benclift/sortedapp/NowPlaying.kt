@@ -82,11 +82,9 @@ fun rememberNowPlaying(refreshKey: Int): State<NowPlaying?> {
         val callbacks = mutableMapOf<MediaController, MediaController.Callback>()
 
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        var clearPending = false
-        val clearRunnable = Runnable {
-            clearPending = false
-            state.value = null
-        }
+        // The session on the card. Held on to so pausing never removes the card, even if the app
+        // then reports "stopped" or drops out of Android's active list.
+        var lastShown: MediaController? = state.value?.controller
 
         fun recompute() {
             fun stateOf(c: MediaController) = c.playbackState?.state
@@ -100,20 +98,16 @@ fun rememberNowPlaying(refreshKey: Int): State<NowPlaying?> {
                 st == PlaybackState.STATE_SKIPPING_TO_NEXT ||
                 st == PlaybackState.STATE_SKIPPING_TO_PREVIOUS ||
                 st == PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM
-            // Prefer something that is playing; otherwise keep showing a paused session so the
-            // card stays put (with a play button) when you press pause. Stopped/none still hides it.
+            // Prefer something that is playing, then whatever is already on the card, then
+            // anything paused. The card only goes when you swipe it or the player closes.
             val chosen = controllers.firstOrNull { isActive(stateOf(it)) }
+                ?: lastShown
                 ?: controllers.firstOrNull { stateOf(it) == PlaybackState.STATE_PAUSED }
             if (chosen == null) {
-                // A short blip between states shouldn't hide the card: clear only if it stays inactive.
-                if (state.value != null && !clearPending) {
-                    clearPending = true
-                    handler.postDelayed(clearRunnable, 1500L)
-                }
+                state.value = null
                 return
             }
-            handler.removeCallbacks(clearRunnable)
-            clearPending = false
+            lastShown = chosen
             val md = chosen.metadata
             val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)
                 ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
@@ -142,12 +136,19 @@ fun rememberNowPlaying(refreshKey: Int): State<NowPlaying?> {
         fun setControllers(list: List<MediaController>?) {
             callbacks.forEach { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
             callbacks.clear()
-            controllers = list.orEmpty()
+            val active = list.orEmpty()
+            val kept = lastShown?.takeIf { last -> active.none { it.sessionToken == last.sessionToken } }
+            controllers = active + listOfNotNull(kept)
             controllers.forEach { c ->
                 val cb = object : MediaController.Callback() {
                     override fun onPlaybackStateChanged(state: PlaybackState?) = recompute()
                     override fun onMetadataChanged(metadata: MediaMetadata?) = recompute()
-                    override fun onSessionDestroyed() = recompute()
+                    override fun onSessionDestroyed() {
+                        // The player has closed, so its buttons no longer work: let the card go.
+                        if (lastShown?.sessionToken == c.sessionToken) lastShown = null
+                        controllers = controllers.filter { it.sessionToken != c.sessionToken }
+                        recompute()
+                    }
                 }
                 runCatching { c.registerCallback(cb) }
                 callbacks[c] = cb
@@ -164,7 +165,6 @@ fun rememberNowPlaying(refreshKey: Int): State<NowPlaying?> {
         }
 
         onDispose {
-            handler.removeCallbacks(clearRunnable)
             runCatching { manager.removeOnActiveSessionsChangedListener(listener) }
             callbacks.forEach { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
             callbacks.clear()
