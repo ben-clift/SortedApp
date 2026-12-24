@@ -116,6 +116,13 @@ class UiStore(context: Context) {
         prefs.edit().putString("pinned", pkgs.joinToString(",")).apply()
     }
 
+    /** Apps you removed from favourites yourself, so they are never added back automatically. */
+    fun unpinnedByYou(): Set<String> = prefs.getStringSet("unpinned", emptySet()) ?: emptySet()
+
+    fun setUnpinnedByYou(pkgs: Set<String>) {
+        prefs.edit().putStringSet("unpinned", pkgs).apply()
+    }
+
     /** Whether the on-screen controls (Settings, Add widget, widget buttons) are showing. */
     fun editMode(): Boolean = prefs.getBoolean("editMode", false)
 

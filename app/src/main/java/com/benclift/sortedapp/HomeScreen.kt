@@ -243,6 +243,21 @@ fun SortedScreen(
             .maxByOrNull { it.second }
             ?.first
     }
+    // Apps you open often join the favourites on their own: in your 30 most opened, at least 5 times.
+    LaunchedEffect(apps, refreshTick) {
+        val counts = launchCounts(context)
+        val removed = uiStore.unpinnedByYou()
+        val frequent = apps.map { it.pkg }
+            .filter { (counts[it] ?: 0) >= AUTO_ADD_MIN_OPENS }
+            .sortedByDescending { counts[it] ?: 0 }
+            .take(AUTO_ADD_TOP)
+        val added = frequent.filter { it !in pinned && it !in removed }
+        if (added.isNotEmpty()) {
+            pinned = pinned + added
+            uiStore.setPinned(pinned)
+        }
+    }
+
     val pinnedApps = remember(apps, pinned) {
         val byPkg = apps.associateBy { it.pkg }
         pinned.mapNotNull { byPkg[it] }
@@ -742,6 +757,9 @@ fun SortedScreen(
                     item {
                         TextButton(onClick = {
                             pinned = if (isPinned) pinned - app.pkg else pinned + app.pkg
+                            uiStore.setUnpinnedByYou(
+                                if (isPinned) uiStore.unpinnedByYou() + app.pkg else uiStore.unpinnedByYou() - app.pkg
+                            )
                             uiStore.setPinned(pinned)
                             moving = null
                         }) { Text(if (isPinned) "Remove from favourites" else "Add to favourites") }
@@ -1130,6 +1148,8 @@ fun AppDrawer(
  * small + and - buttons in its corner to make it taller or shorter (remembered), or x to remove.
  */
 private const val TOP_FAVOURITES = 18
+private const val AUTO_ADD_TOP = 30
+private const val AUTO_ADD_MIN_OPENS = 5
 private const val DATE_ROW_HEIGHT = 76
 /** Width the date tile takes from the widget beside it: its 76dp plus 16dp of margin. */
 private const val DATE_SPACE = 92
