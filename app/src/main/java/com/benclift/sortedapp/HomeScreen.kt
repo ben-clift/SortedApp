@@ -319,6 +319,11 @@ fun SortedScreen(
                 }
             }
 
+            // Today's date, as a small square.
+            item(key = "date") {
+                DateTile(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            }
+
             // One-tap shortcut to grant the access needed to show what's playing.
             if (!hasMediaAccess) {
                 item(key = "enable-media") {
