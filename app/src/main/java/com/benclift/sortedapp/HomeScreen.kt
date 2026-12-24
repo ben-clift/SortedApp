@@ -1161,8 +1161,8 @@ fun AppDrawer(
  * small + and - buttons in its corner to make it taller or shorter (remembered), or x to remove.
  */
 private const val TOP_FAVOURITES = 18
-/** Teams and Outlook, in the order they show. */
-private val WORK_APPS = listOf("com.microsoft.teams", "com.microsoft.office.outlook")
+/** Teams, Outlook and Okta Verify, in the order they show. */
+private val WORK_APPS = listOf("com.microsoft.teams", "com.microsoft.office.outlook", "com.okta.android.auth")
 private const val AUTO_ADD_TOP = 30
 private const val AUTO_ADD_MIN_OPENS = 5
 private const val UNUSED_AFTER_MS = 60L * 24 * 60 * 60 * 1000
