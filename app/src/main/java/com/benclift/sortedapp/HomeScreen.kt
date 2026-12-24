@@ -275,9 +275,11 @@ fun SortedScreen(
 
     // Most opened first; apps opened equally often keep the order you gave them.
     val launches = remember(refreshTick) { launchCounts(context) }
-    val rankedApps = pinnedApps.sortedByDescending { launches[it.pkg] ?: 0 }
+    // Work apps never show up top, however often they are opened: they lead "More favourites".
+    val workApps = WORK_APPS.mapNotNull { pkg -> apps.firstOrNull { it.pkg == pkg } }
+    val rankedApps = pinnedApps.filter { it.pkg !in WORK_APPS }.sortedByDescending { launches[it.pkg] ?: 0 }
     val topApps = rankedApps.take(TOP_FAVOURITES)
-    val moreApps = rankedApps.drop(TOP_FAVOURITES)
+    val moreApps = workApps + rankedApps.drop(TOP_FAVOURITES)
 
     val FavouritesCard: @Composable (String, List<AppItem>) -> Unit = { title, shown ->
                     // Drag-to-reorder: a quick touch-and-drag moves a favourite; holding still opens the menu.
@@ -1159,6 +1161,8 @@ fun AppDrawer(
  * small + and - buttons in its corner to make it taller or shorter (remembered), or x to remove.
  */
 private const val TOP_FAVOURITES = 18
+/** Teams and Outlook, in the order they show. */
+private val WORK_APPS = listOf("com.microsoft.teams", "com.microsoft.office.outlook")
 private const val AUTO_ADD_TOP = 30
 private const val AUTO_ADD_MIN_OPENS = 5
 private const val UNUSED_AFTER_MS = 60L * 24 * 60 * 60 * 1000
