@@ -376,6 +376,13 @@ fun SortedScreen(
                     }
     }
 
+    // The search widget shares the top row with the date.
+    val searchWidgetId = widgetIds.firstOrNull { id ->
+        val info = widgetManager.getAppWidgetInfo(id)
+        info != null && (info.provider.packageName == "com.google.android.googlequicksearchbox" ||
+            info.loadLabel(context.packageManager).contains("search", ignoreCase = true))
+    }
+
     // ---------------------------------------------------------------- Home page
     Box(
         modifier = Modifier
@@ -447,9 +454,27 @@ fun SortedScreen(
                 }
             }
 
-            // Today's date, as a small square.
+            // Today's date as a small square, with the search widget shortened to sit beside it.
             item(key = "date") {
-                DateTile(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    DateTile(modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp))
+                    searchWidgetId?.let { id ->
+                        WidgetBox(
+                            id = id,
+                            host = widgetHost,
+                            manager = widgetManager,
+                            savedHeightDp = DATE_ROW_HEIGHT,
+                            showControls = editMode,
+                            onResize = { },
+                            onRemove = { removingWidget = id },
+                            modifier = Modifier.weight(1f),
+                            takenWidthDp = DATE_SPACE
+                        )
+                    }
+                }
             }
 
             // One-tap shortcut to grant the access needed to show what's playing.
@@ -479,52 +504,7 @@ fun SortedScreen(
                 }
             }
 
-            item(key = "widgets-header") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                ) {
-                    if (editMode) {
-                        Text(
-                            text = "Settings",
-                            style = labelStyle.copy(fontSize = 12.sp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { showSettings = true }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { pickingWidget = true }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                            Text("Add widget", style = labelStyle.copy(fontSize = 12.sp), modifier = Modifier.padding(start = 4.dp))
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    // On/off switch for the on-screen controls; off keeps the home page clean.
-                    Text(
-                        text = if (editMode) "Done" else "Edit",
-                        style = labelStyle.copy(fontSize = 12.sp, shadow = null),
-                        color = Color.White.copy(alpha = if (editMode) 1f else 0.55f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.Black.copy(alpha = if (editMode) 0.55f else 0.25f))
-                            .clickable {
-                                editMode = !editMode
-                                uiStore.setEditMode(editMode)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            items(widgetIds, key = { "widget-$it" }) { id ->
+            items(widgetIds.filter { it != searchWidgetId }, key = { "widget-$it" }) { id ->
                 WidgetBox(
                     id = id,
                     host = widgetHost,
@@ -605,6 +585,51 @@ fun SortedScreen(
                             }
                         }
                     }
+                }
+            }
+
+            item(key = "widgets-header") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    if (editMode) {
+                        Text(
+                            text = "Settings",
+                            style = labelStyle.copy(fontSize = 12.sp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { showSettings = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { pickingWidget = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Text("Add widget", style = labelStyle.copy(fontSize = 12.sp), modifier = Modifier.padding(start = 4.dp))
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // On/off switch for the on-screen controls; off keeps the home page clean.
+                    Text(
+                        text = if (editMode) "Done" else "Edit",
+                        style = labelStyle.copy(fontSize = 12.sp, shadow = null),
+                        color = Color.White.copy(alpha = if (editMode) 1f else 0.55f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black.copy(alpha = if (editMode) 0.55f else 0.25f))
+                            .clickable {
+                                editMode = !editMode
+                                uiStore.setEditMode(editMode)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
             }
 
@@ -1105,6 +1130,9 @@ fun AppDrawer(
  * small + and - buttons in its corner to make it taller or shorter (remembered), or x to remove.
  */
 private const val TOP_FAVOURITES = 18
+private const val DATE_ROW_HEIGHT = 76
+/** Width the date tile takes from the widget beside it: its 76dp plus 16dp of margin. */
+private const val DATE_SPACE = 92
 
 /** Draws its one child larger than the space given, then shrinks it to fit, so text and icons get smaller. */
 private class ShrinkFrame(context: android.content.Context, private val factor: Float) :
@@ -1138,11 +1166,13 @@ fun WidgetBox(
     savedHeightDp: Int?,
     showControls: Boolean,
     onResize: (Int) -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+    takenWidthDp: Int = 0
 ) {
     val info = remember(id) { manager.getAppWidgetInfo(id) } ?: return
     val density = LocalDensity.current
-    val widthDp = LocalConfiguration.current.screenWidthDp - 24
+    val widthDp = LocalConfiguration.current.screenWidthDp - 24 - takenWidthDp
 
     // Start taller than the widget's bare minimum, which often crops its contents.
     val defaultHeightDp = remember(id) {
@@ -1162,7 +1192,7 @@ fun WidgetBox(
     val swipeDistance = with(density) { 90.dp.toPx() }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .height((heightDp * shrink).dp)
