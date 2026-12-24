@@ -45,9 +45,25 @@ fun launchCounts(context: Context): Map<String, Int> =
     context.getSharedPreferences("launches", Context.MODE_PRIVATE).all
         .mapValues { it.value as? Int ?: 0 }
 
-fun launchApp(context: Context, pkg: String) {
+/** When each app was last opened from SortedApp (or, if never yet, when its 60 days started). */
+private fun lastOpenedPrefs(context: Context) =
+    context.getSharedPreferences("lastOpened", Context.MODE_PRIVATE)
+
+fun lastOpened(context: Context, pkg: String): Long = lastOpenedPrefs(context).getLong(pkg, 0L)
+
+/** Restarts an app's 60 days without counting it as an open. */
+fun touchApp(context: Context, pkg: String) {
+    lastOpenedPrefs(context).edit().putLong(pkg, System.currentTimeMillis()).apply()
+}
+
+fun recordOpen(context: Context, pkg: String) {
     val counts = context.getSharedPreferences("launches", Context.MODE_PRIVATE)
     counts.edit().putInt(pkg, counts.getInt(pkg, 0) + 1).apply()
+    touchApp(context, pkg)
+}
+
+fun launchApp(context: Context, pkg: String) {
+    recordOpen(context, pkg)
     context.packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launch)

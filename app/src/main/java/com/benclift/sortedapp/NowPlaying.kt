@@ -235,7 +235,10 @@ private fun openPlayingApp(context: android.content.Context, c: MediaController)
         val launch = context.packageManager.getLaunchIntentForPackage(pkg)
         if (launch != null) {
             launch.putExtra("open", "booth").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { context.startActivity(launch) }.isSuccess) return
+            if (runCatching { context.startActivity(launch) }.isSuccess) {
+                recordOpen(context, pkg)
+                return
+            }
         }
     }
     // The player's own "open what's playing" link. Android 14 and later silently blocks it unless
@@ -253,7 +256,7 @@ private fun openPlayingApp(context: android.content.Context, c: MediaController)
         }
     }.isSuccess
     // No link from this player: just open the app.
-    if (!sent) launchApp(context, pkg)
+    if (sent) recordOpen(context, pkg) else launchApp(context, pkg)
 }
 
 /** A now-playing card: artwork and title on top, then start / back 20s / play-pause / forward 20s / live. */

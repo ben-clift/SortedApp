@@ -247,8 +247,18 @@ fun SortedScreen(
     LaunchedEffect(apps, refreshTick) {
         val counts = launchCounts(context)
         val removed = uiStore.unpinnedByYou()
+        val cutoff = System.currentTimeMillis() - UNUSED_AFTER_MS
+
+        // Favourites not opened for 60 days drop out. One with no date yet starts its 60 days now.
+        pinned.filter { lastOpened(context, it) == 0L }.forEach { touchApp(context, it) }
+        val stale = pinned.filter { lastOpened(context, it) < cutoff }
+        if (stale.isNotEmpty()) {
+            pinned = pinned - stale.toSet()
+            uiStore.setPinned(pinned)
+        }
+
         val frequent = apps.map { it.pkg }
-            .filter { (counts[it] ?: 0) >= AUTO_ADD_MIN_OPENS }
+            .filter { (counts[it] ?: 0) >= AUTO_ADD_MIN_OPENS && lastOpened(context, it) >= cutoff }
             .sortedByDescending { counts[it] ?: 0 }
             .take(AUTO_ADD_TOP)
         val added = frequent.filter { it !in pinned && it !in removed }
@@ -757,6 +767,7 @@ fun SortedScreen(
                     item {
                         TextButton(onClick = {
                             pinned = if (isPinned) pinned - app.pkg else pinned + app.pkg
+                            if (!isPinned) touchApp(context, app.pkg)
                             uiStore.setUnpinnedByYou(
                                 if (isPinned) uiStore.unpinnedByYou() + app.pkg else uiStore.unpinnedByYou() - app.pkg
                             )
@@ -1150,6 +1161,7 @@ fun AppDrawer(
 private const val TOP_FAVOURITES = 18
 private const val AUTO_ADD_TOP = 30
 private const val AUTO_ADD_MIN_OPENS = 5
+private const val UNUSED_AFTER_MS = 60L * 24 * 60 * 60 * 1000
 private const val DATE_ROW_HEIGHT = 76
 /** Width the date tile takes from the widget beside it: its 76dp plus 16dp of margin. */
 private const val DATE_SPACE = 92
