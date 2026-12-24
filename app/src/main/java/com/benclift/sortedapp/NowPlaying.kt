@@ -238,7 +238,21 @@ private fun openPlayingApp(context: android.content.Context, c: MediaController)
             if (runCatching { context.startActivity(launch) }.isSuccess) return
         }
     }
-    val sent = runCatching { c.sessionActivity?.send() }.isSuccess && c.sessionActivity != null
+    // The player's own "open what's playing" link. Android 14 and later silently blocks it unless
+    // we explicitly let it start a screen on our behalf.
+    val screen = c.sessionActivity
+    val sent = screen != null && runCatching {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val options = android.app.ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            screen.send(context, 0, null, null, null, null, options.toBundle())
+        } else {
+            screen.send()
+        }
+    }.isSuccess
+    // No link from this player: just open the app.
     if (!sent) launchApp(context, pkg)
 }
 
