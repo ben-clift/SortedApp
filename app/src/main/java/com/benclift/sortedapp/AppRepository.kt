@@ -40,7 +40,14 @@ fun loadApps(context: Context): List<AppItem> {
 }
 
 /** Opens an app by package name. */
+/** How many times each app has been opened from SortedApp. */
+fun launchCounts(context: Context): Map<String, Int> =
+    context.getSharedPreferences("launches", Context.MODE_PRIVATE).all
+        .mapValues { it.value as? Int ?: 0 }
+
 fun launchApp(context: Context, pkg: String) {
+    val counts = context.getSharedPreferences("launches", Context.MODE_PRIVATE)
+    counts.edit().putInt(pkg, counts.getInt(pkg, 0) + 1).apply()
     context.packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launch)

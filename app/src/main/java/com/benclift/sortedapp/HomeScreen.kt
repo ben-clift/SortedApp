@@ -248,6 +248,134 @@ fun SortedScreen(
         pinned.mapNotNull { byPkg[it] }
     }
 
+    // Most opened first; apps opened equally often keep the order you gave them.
+    val launches = remember(refreshTick) { launchCounts(context) }
+    val rankedApps = pinnedApps.sortedByDescending { launches[it.pkg] ?: 0 }
+    val topApps = rankedApps.take(TOP_FAVOURITES)
+    val moreApps = rankedApps.drop(TOP_FAVOURITES)
+
+    val FavouritesCard: @Composable (String, List<AppItem>) -> Unit = { title, shown ->
+                    // Drag-to-reorder: a quick touch-and-drag moves a favourite; holding still opens the menu.
+                    var dragPkg by remember { mutableStateOf<String?>(null) }
+                    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+                    var dragStart by remember { mutableStateOf(Offset.Zero) }
+                    val haptic = LocalHapticFeedback.current
+                    val tileBounds = remember { mutableMapOf<String, Rect>() }
+                    val latestPinned by rememberUpdatedState(pinned)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.Black.copy(alpha = 0.35f))
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = labelStyle.copy(fontSize = 12.sp, textAlign = TextAlign.Start),
+                            modifier = Modifier.padding(start = 10.dp, top = 2.dp, bottom = 2.dp)
+                        )
+                        shown.chunked(favColumns).forEach { rowApps ->
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                rowApps.forEach { app ->
+                                    val lifted = dragPkg == app.pkg
+                                    AppTile(
+                                        app = app,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .zIndex(if (lifted) 1f else 0f)
+                                            .onGloballyPositioned {
+                                                tileBounds[app.pkg] = Rect(it.positionInRoot(), it.size.toSize())
+                                            }
+                                            .graphicsLayer {
+                                                if (lifted) {
+                                                    translationX = dragOffset.x
+                                                    translationY = dragOffset.y
+                                                    scaleX = 1.15f
+                                                    scaleY = 1.15f
+                                                    alpha = 0.9f
+                                                }
+                                            }
+                                            .pointerInput(app.pkg) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                                        var total = Offset.Zero
+                                                        var dragging = false
+                                                        var armed = false      // held 1 second: icon can now be moved
+                                                        var menuShown = false  // held 2 seconds: menu opened
+                                                        var cancelled = false  // finger moved before 1 second: just a scroll
+                                                        val t0 = System.currentTimeMillis()
+                                                        while (true) {
+                                                            val elapsed = System.currentTimeMillis() - t0
+                                                            val wait = when {
+                                                                cancelled || dragging || menuShown -> 60_000L
+                                                                !armed -> (1000L - elapsed).coerceAtLeast(1L)
+                                                                else -> (2000L - elapsed).coerceAtLeast(1L)
+                                                            }
+                                                            val ev = withTimeoutOrNull(wait) { awaitPointerEvent(PointerEventPass.Initial) }
+                                                            if (ev == null) {
+                                                                if (!cancelled && !dragging && !menuShown) {
+                                                                    if (!armed) {
+                                                                        armed = true
+                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    } else {
+                                                                        menuShown = true
+                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                        moving = app
+                                                                    }
+                                                                }
+                                                                continue
+                                                            }
+                                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                            if (!ch.pressed) {
+                                                                if (dragging) {
+                                                                    ch.consume()
+                                                                    val finger = dragStart + dragOffset
+                                                                    val target = tileBounds.entries
+                                                                        .firstOrNull { it.key != app.pkg && it.value.contains(finger) }?.key
+                                                                    val list = latestPinned.toMutableList()
+                                                                    val from = list.indexOf(app.pkg)
+                                                                    val to = if (target != null) list.indexOf(target) else -1
+                                                                    if (from >= 0 && to >= 0 && from != to) {
+                                                                        list.removeAt(from)
+                                                                        list.add(to, app.pkg)
+                                                                        pinned = list
+                                                                        uiStore.setPinned(list)
+                                                                    }
+                                                                    dragPkg = null
+                                                                    dragOffset = Offset.Zero
+                                                                }
+                                                                break
+                                                            }
+                                                            val d = ch.position - ch.previousPosition
+                                                            total += d
+                                                            if (!armed && !cancelled && total.getDistance() > viewConfiguration.touchSlop) {
+                                                                cancelled = true
+                                                            } else if (armed && !dragging && !menuShown && total.getDistance() > viewConfiguration.touchSlop) {
+                                                                dragging = true
+                                                                dragPkg = app.pkg
+                                                                dragOffset = total
+                                                                dragStart = tileBounds[app.pkg]?.center ?: Offset.Zero
+                                                            } else if (dragging) {
+                                                                dragOffset += d
+                                                            }
+                                                            if (dragging) ch.consume()
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        iconSize = favIconSize,
+                                        onClick = { launchApp(context, app.pkg) },
+                                        onLongClick = { }
+                                    )
+                                }
+                                repeat(favColumns - rowApps.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+    }
+
     // ---------------------------------------------------------------- Home page
     Box(
         modifier = Modifier
@@ -411,128 +539,10 @@ fun SortedScreen(
                 )
             }
 
-            // ---- Favourites: a few apps with bigger icons ----
+            // ---- Favourites: the most opened ones up top, the rest in the hidden section ----
             item(key = "favourites") {
                 if (pinnedApps.isNotEmpty()) {
-                    // Drag-to-reorder: a quick touch-and-drag moves a favourite; holding still opens the menu.
-                    var dragPkg by remember { mutableStateOf<String?>(null) }
-                    var dragOffset by remember { mutableStateOf(Offset.Zero) }
-                    var dragStart by remember { mutableStateOf(Offset.Zero) }
-                    val haptic = LocalHapticFeedback.current
-                    val tileBounds = remember { mutableMapOf<String, Rect>() }
-                    val latestPinned by rememberUpdatedState(pinned)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.Black.copy(alpha = 0.35f))
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "Favourites",
-                            style = labelStyle.copy(fontSize = 12.sp, textAlign = TextAlign.Start),
-                            modifier = Modifier.padding(start = 10.dp, top = 2.dp, bottom = 2.dp)
-                        )
-                        pinnedApps.chunked(favColumns).forEach { rowApps ->
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                rowApps.forEach { app ->
-                                    val lifted = dragPkg == app.pkg
-                                    AppTile(
-                                        app = app,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .zIndex(if (lifted) 1f else 0f)
-                                            .onGloballyPositioned {
-                                                tileBounds[app.pkg] = Rect(it.positionInRoot(), it.size.toSize())
-                                            }
-                                            .graphicsLayer {
-                                                if (lifted) {
-                                                    translationX = dragOffset.x
-                                                    translationY = dragOffset.y
-                                                    scaleX = 1.15f
-                                                    scaleY = 1.15f
-                                                    alpha = 0.9f
-                                                }
-                                            }
-                                            .pointerInput(app.pkg) {
-                                                awaitPointerEventScope {
-                                                    while (true) {
-                                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                                        var total = Offset.Zero
-                                                        var dragging = false
-                                                        var armed = false      // held 1 second: icon can now be moved
-                                                        var menuShown = false  // held 2 seconds: menu opened
-                                                        var cancelled = false  // finger moved before 1 second: just a scroll
-                                                        val t0 = System.currentTimeMillis()
-                                                        while (true) {
-                                                            val elapsed = System.currentTimeMillis() - t0
-                                                            val wait = when {
-                                                                cancelled || dragging || menuShown -> 60_000L
-                                                                !armed -> (1000L - elapsed).coerceAtLeast(1L)
-                                                                else -> (2000L - elapsed).coerceAtLeast(1L)
-                                                            }
-                                                            val ev = withTimeoutOrNull(wait) { awaitPointerEvent(PointerEventPass.Initial) }
-                                                            if (ev == null) {
-                                                                if (!cancelled && !dragging && !menuShown) {
-                                                                    if (!armed) {
-                                                                        armed = true
-                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                    } else {
-                                                                        menuShown = true
-                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                        moving = app
-                                                                    }
-                                                                }
-                                                                continue
-                                                            }
-                                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                                            if (!ch.pressed) {
-                                                                if (dragging) {
-                                                                    ch.consume()
-                                                                    val finger = dragStart + dragOffset
-                                                                    val target = tileBounds.entries
-                                                                        .firstOrNull { it.key != app.pkg && it.value.contains(finger) }?.key
-                                                                    val list = latestPinned.toMutableList()
-                                                                    val from = list.indexOf(app.pkg)
-                                                                    val to = if (target != null) list.indexOf(target) else -1
-                                                                    if (from >= 0 && to >= 0 && from != to) {
-                                                                        list.removeAt(from)
-                                                                        list.add(to, app.pkg)
-                                                                        pinned = list
-                                                                        uiStore.setPinned(list)
-                                                                    }
-                                                                    dragPkg = null
-                                                                    dragOffset = Offset.Zero
-                                                                }
-                                                                break
-                                                            }
-                                                            val d = ch.position - ch.previousPosition
-                                                            total += d
-                                                            if (!armed && !cancelled && total.getDistance() > viewConfiguration.touchSlop) {
-                                                                cancelled = true
-                                                            } else if (armed && !dragging && !menuShown && total.getDistance() > viewConfiguration.touchSlop) {
-                                                                dragging = true
-                                                                dragPkg = app.pkg
-                                                                dragOffset = total
-                                                                dragStart = tileBounds[app.pkg]?.center ?: Offset.Zero
-                                                            } else if (dragging) {
-                                                                dragOffset += d
-                                                            }
-                                                            if (dragging) ch.consume()
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        iconSize = favIconSize,
-                                        onClick = { launchApp(context, app.pkg) },
-                                        onLongClick = { }
-                                    )
-                                }
-                                repeat(favColumns - rowApps.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
-                    }
+                    FavouritesCard("Favourites", topApps)
                 } else {
                     Text(
                         text = "Favourites: long-press any app and choose Add to favourites",
@@ -565,6 +575,10 @@ fun SortedScreen(
                             .background(Color.White.copy(alpha = if (foldersHidden) 0.7f else 0.25f))
                     )
                 }
+            }
+
+            if (!foldersHidden && moreApps.isNotEmpty()) {
+                item(key = "more-favourites") { FavouritesCard("More favourites", moreApps) }
             }
 
             if (!foldersHidden) {
@@ -1090,6 +1104,32 @@ fun AppDrawer(
  * A hosted widget. Its starting height is generous so the whole widget is visible; use the
  * small + and - buttons in its corner to make it taller or shorter (remembered), or x to remove.
  */
+private const val TOP_FAVOURITES = 18
+
+/** Draws its one child larger than the space given, then shrinks it to fit, so text and icons get smaller. */
+private class ShrinkFrame(context: android.content.Context, private val factor: Float) :
+    android.widget.FrameLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = android.view.View.MeasureSpec.getSize(widthMeasureSpec)
+        val h = android.view.View.MeasureSpec.getSize(heightMeasureSpec)
+        getChildAt(0)?.let { child ->
+            child.pivotX = 0f
+            child.pivotY = 0f
+            child.scaleX = factor
+            child.scaleY = factor
+            child.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec((w / factor).toInt(), android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec((h / factor).toInt(), android.view.View.MeasureSpec.EXACTLY)
+            )
+        }
+        setMeasuredDimension(w, h)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        getChildAt(0)?.let { it.layout(0, 0, it.measuredWidth, it.measuredHeight) }
+    }
+}
+
 @Composable
 fun WidgetBox(
     id: Int,
@@ -1114,6 +1154,9 @@ fun WidgetBox(
     }
     val heightDp = (savedHeightDp ?: defaultHeightDp).coerceIn(60, 600)
     val context = LocalContext.current
+    // Weather widgets are shrunk: same layout and information, drawn at 65% size.
+    val shrink = if (info.provider.flattenToString().contains("weather", ignoreCase = true)) 0.65f else 1f
+    val innerWidthDp = (widthDp / shrink).toInt()
     // Bumped to rebuild the widget's view when you swipe right to refresh it.
     var refreshCount by remember(id) { mutableStateOf(0) }
     val swipeDistance = with(density) { 90.dp.toPx() }
@@ -1122,7 +1165,7 @@ fun WidgetBox(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
-            .height(heightDp.dp)
+            .height((heightDp * shrink).dp)
             .clip(RoundedCornerShape(16.dp))
             // Swipe left to remove, swipe right to refresh. Watches the touch first (without
             // blocking taps) and only takes over once it is clearly a sideways swipe.
@@ -1170,11 +1213,14 @@ fun WidgetBox(
         androidx.compose.runtime.key(refreshCount) {
         AndroidView(
             factory = { ctx ->
-                host.createView(ctx, id, info).apply { setAppWidget(id, info) }
+                ShrinkFrame(ctx, shrink).apply {
+                    addView(host.createView(ctx, id, info).apply { setAppWidget(id, info) })
+                }
             },
-            update = { view ->
+            update = { frame ->
+                val view = frame.getChildAt(0) as android.appwidget.AppWidgetHostView
                 // Tell the widget how much room it has so it lays itself out to fit.
-                view.updateAppWidgetSize(Bundle(), widthDp, heightDp, widthDp, heightDp)
+                view.updateAppWidgetSize(Bundle(), innerWidthDp, heightDp, innerWidthDp, heightDp)
             },
             modifier = Modifier.fillMaxSize()
         )
